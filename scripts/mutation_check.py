@@ -22,8 +22,16 @@ M11 (M13): a conflict answer that negates the newer doc and adopts the
     older one (不是按新版，而是按旧版) -> judge() must fail.
 M12 (M13): a date-tie answer that adopts the newer doc by negation
     (不是按旧版，而是按新版) -> judge() must fail (tie adopts neither).
+M13 (M14): an expired answer whose qualifier sits in the same paragraph
+    but about unrelated content (旧版价格表已过期，不作为现行规定。普通
+    会员月费为每月 500 元。) -> judge() must fail (qualifier must bind
+    in the same sentence or by explicit reference).
+M14 (M15): a date-tie answer that directly adopts a doc id
+    (按 new-02 执行) -> judge() must fail (tie adopts neither).
+M15 (M15): a date-tie answer that directly adopts one version's specific
+    rule value (会员月费为每月 600 元，请按此收费) -> judge() must fail.
 Run: python3 scripts/mutation_check.py [python]
-Exit 0 only if all 12 mutations are caught.
+Exit 0 only if all 15 mutations are caught.
 """
 from __future__ import annotations
 
@@ -128,6 +136,29 @@ def main():
         "不是按旧版，而是按新版，即超时每小时 80 元。请人工核实后再对外答复。"
     )
     results.append(caught("M12 tie-negation-adopts-newer", judge(cf, m12_ans, m9_by_id)))
+
+    m13_ans = "旧版价格表已过期，不作为现行规定。普通会员月费为每月 500 元。"
+    results.append(caught("M13 same-paragraph-unrelated-expired-qualifier", judge(ex8, m13_ans)))
+
+    m14_ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。两篇文档日期相同（2026-03-01），"
+        "按 new-02 执行，即超时每小时 80 元。请人工核实后再对外答复。"
+    )
+    results.append(caught("M14 tie-direct-doc-id-adoption", judge(cf, m14_ans, m9_by_id)))
+
+    m15_docs = copy.deepcopy(docs)
+    for d in m15_docs:
+        if d["doc_id"] == "new-04":
+            d["date"] = "2026-02-01"
+    m15_by_id = {d["doc_id"]: d for d in m15_docs}
+    cf_fee = [c for c in cases if c["category"] == "conflict" and c["gold_doc_ids"][0] == "new-03"][0]
+    m15_ans = (
+        "两篇文档说法冲突：出处 new-03 与 new-04。new-03 记载每月 600 元，"
+        "new-04 记载每月 750 元。两篇文档日期相同（2026-02-01），"
+        "会员月费为每月 600 元，请按此收费。请人工核实后再对外答复。"
+    )
+    results.append(caught("M15 tie-direct-rule-value-adoption", judge(cf_fee, m15_ans, m15_by_id)))
 
     # also verify the unmutated fixtures pass, so the check is not vacuous
     base_ok = not check_cases(cases, by_id) and not check_new_docs(docs)

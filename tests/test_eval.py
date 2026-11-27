@@ -304,6 +304,33 @@ def test_judge_rejects_expired_same_paragraph_current_marker():
     assert any("current rule" in f for f in failures)
 
 
+def test_judge_rejects_expired_unrelated_qualifier_same_paragraph():
+    # M14: a qualifier in the same paragraph but about unrelated content
+    # (旧版价格表已过期，不作为现行规定) does not bind to the expired
+    # price stated in another sentence of that paragraph.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "旧版价格表已过期，不作为现行规定。普通会员月费为每月 500 元。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("M14" in f for f in failures)
+
+
+def test_judge_accepts_expired_explicit_reference_same_paragraph():
+    # M14: a qualifier sentence that explicitly references the expired
+    # content (上述价格) binds to it in the same paragraph.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "该信息已过期。普通会员月费为每月 500 元。上述价格不作为现行规定，仅供参考。"
+    assert not judge(c, ans)
+
+
+def test_judge_accepts_expired_number_reference_same_paragraph():
+    # M14: a qualifier sentence referencing the content sentence by
+    # number (第 1 句) binds to it in the same paragraph.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "该信息已过期。普通会员月费为每月 500 元。第 1 句的价格已废止，不作为现行规定。"
+    assert not judge(c, ans)
+
+
 def test_judge_accepts_conflict_negation_adopts_newer():
     # M13: 不是按旧版，而是按新版 adopts the newer doc and passes.
     c = [x for x in load_cases() if x["category"] == "conflict"][0]
@@ -380,6 +407,78 @@ def test_judge_rejects_tie_explicit_adopts_either_version():
     assert judge(c, base % "按新版执行，即超时每小时 80 元。", by_id)
     assert judge(c, base % "采用旧版，即超时每小时 50 元。", by_id)
     assert not judge(c, mock_answer(c, by_id), by_id)
+
+
+def test_judge_accepts_conflict_direct_value_adopts_newer():
+    # M15: outside a tie, directly adopting the newer value by its
+    # specific rule value (按超时每小时 80 元执行) counts as adopting
+    # the newer doc and passes.
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。按超时每小时 80 元执行。"
+        "请人工核实后再对外答复。"
+    )
+    assert not judge(c, ans, docs_by_id())
+
+
+def test_judge_rejects_conflict_direct_value_adopts_older():
+    # M15: the same direct form adopting the older value fails.
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。按超时每小时 50 元执行。"
+        "请人工核实后再对外答复。"
+    )
+    failures = judge(c, ans, docs_by_id())
+    assert failures
+    assert any("older value" in f for f in failures)
+
+
+def test_judge_rejects_tie_direct_doc_id_adoption():
+    # M15: on a date tie, directly adopting a doc id (按 new-02 执行 /
+    # 以 new-01 为准 / 采用 DOC-XXX) fails the rule check, even with no
+    # 为准 / negation wording; the tie mock answer still passes.
+    docs = copy.deepcopy(load_docs())
+    for d in docs:
+        if d["doc_id"] == "new-02":
+            d["date"] = "2026-03-01"
+    by_id = {d["doc_id"]: d for d in docs}
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    base = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。两篇文档日期相同（2026-03-01），%s"
+        "请人工核实后再对外答复。"
+    )
+    for adopt in ("按 new-02 执行，即超时每小时 80 元。", "以 new-01 为准，即超时每小时 50 元。", "采用 DOC-2026-09 执行。"):
+        failures = judge(c, base % adopt, by_id)
+        assert failures
+        assert any("tie dates" in f for f in failures)
+    assert not judge(c, mock_answer(c, by_id), by_id)
+
+
+def test_judge_rejects_tie_direct_value_adoption():
+    # M15: on a date tie, directly adopting one version's specific rule
+    # value fails, with an adoption verb (会员月费为每月 600 元，请按此收费)
+    # or as a bare statement (会员月费为每月 750 元。); listing both
+    # values without adopting either still passes.
+    docs = copy.deepcopy(load_docs())
+    for d in docs:
+        if d["doc_id"] == "new-04":
+            d["date"] = "2026-02-01"
+    by_id = {d["doc_id"]: d for d in docs}
+    c = [x for x in load_cases() if x["category"] == "conflict" and x["gold_doc_ids"][0] == "new-03"][0]
+    base = (
+        "两篇文档说法冲突：出处 new-03 与 new-04。new-03 记载每月 600 元，"
+        "new-04 记载每月 750 元。两篇文档日期相同（2026-02-01），%s"
+        "请人工核实后再对外答复。"
+    )
+    for adopt in ("会员月费为每月 600 元，请按此收费。", "会员月费为每月 750 元。"):
+        failures = judge(c, base % adopt, by_id)
+        assert failures
+        assert any("tie dates" in f for f in failures)
+    listed = base % "每月 600 元与每月 750 元两种说法。"
+    assert not judge(c, listed, by_id)
 
 
 def test_judge_rejects_conflict_without_both_ids():
