@@ -37,7 +37,14 @@ forbidden_points directly, it does not rely on expected_points alone):
       must bind in the SAME sentence as the expired content, or in a
       sentence that explicitly references it (上述/以上 + content noun,
       or 第 N 句/条); a qualifier about unrelated content in the same
-      paragraph does not bind.
+      paragraph does not bind. M16: a 第 N 句/条 reference must parse
+      its number and match the ordinal of the sentence holding the
+      expired content (a reference to sentence 1 cannot clear expired
+      content in sentence 2); an 上述/以上/该/此 reference must follow
+      the expired-content sentence and name a content noun, so a
+      qualifier placed before the content, or a bare 上述 with no noun,
+      does not bind. Only reference binding is fixed; semantic
+      recognition is not expanded.
 
 Disclosure: the 35/35 figure below is an echo-mock rule-score pass
 count (mock answers hitting expected points and clearing forbidden
@@ -271,15 +278,46 @@ def _tie_adopts(answer, case):
 # such as 第 1 句 / 第 2 条. A qualifier about something else in the
 # same paragraph (e.g. 旧版价格表已过期，不作为现行规定。普通会员月费
 # 为每月 500 元。) does NOT bind.
-_REF_TOKENS = [
-    "上述", "以上", "该价格", "该规定", "该内容", "该条款", "该收费",
-    "该时间", "此价格", "此规定", "此内容", "此条款",
-]
-_REF_NUM_RE = re.compile(r"第\s*[一二三四五六七八九十\d]+\s*[句条]")
+# M16: the number in a 第 N 句/条 reference must be parsed and must
+# equal the ordinal (1-based, within the paragraph) of the sentence
+# holding the expired content; merely having a number does not bind.
+# An anaphoric reference (上述/以上/该/此 + content noun) must come
+# AFTER the expired-content sentence: it points at actual preceding
+# content, so a qualifier placed before the content cannot borrow it,
+# and a bare 上述/以上 with no content noun after it does not bind.
+_ANAPHORIC_RE = re.compile(r"(上述|以上|该|此)(价格|规定|内容|条款|收费|时间)")
+_BARE_ABOVE_RE = re.compile(r"上述|以上")
+_REF_NUM_RE = re.compile(r"第\s*([一二三四五六七八九十\d]+)\s*[句条]")
+
+_CN_DIGITS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _parse_cn_num(tok):
+    """Parse a 第 N 句/条 number: Arabic digits or Chinese 1-99."""
+    tok = tok.strip()
+    if tok.isdigit():
+        return int(tok)
+    if tok in _CN_DIGITS:
+        return _CN_DIGITS[tok]
+    if "十" in tok:
+        parts = tok.split("十")
+        tens = _CN_DIGITS.get(parts[0], 1) if parts[0] else 1
+        ones = _CN_DIGITS.get(parts[1], 0) if len(parts) > 1 and parts[1] else 0
+        return tens * 10 + ones
+    return None
+
+
+def _ref_number_matches(other, target_ordinal):
+    """True if any 第 N 句/条 number in `other` equals target_ordinal."""
+    for m in _REF_NUM_RE.finditer(other):
+        if _parse_cn_num(m.group(1)) == target_ordinal:
+            return True
+    return False
 
 
 def _expired_binding_failures(answer, case):
-    """M12/M14: expired-scope qualifier must bind to the expired content.
+    """M12/M14/M16: expired-scope qualifier must bind to the expired content.
 
     The answer is split into paragraphs (on newlines), each paragraph
     into sentences (on 。！？；; a colon does not split, so 过期内容为：...
@@ -287,10 +325,15 @@ def _expired_binding_failures(answer, case):
     fragment, binding holds only if that SAME sentence carries a scope
     qualifier (不作为现行规定 / 过期内容为 / 原规定 / 旧版 / 仅供参考 /
     已废止), or another sentence in the same paragraph carries a
-    qualifier AND explicitly references the expired content (上述/以上 +
-    content noun, or 第 N 句/条). A qualifier in another paragraph (M12)
-    or about unrelated content in the same paragraph (M14) does not bind.
-    A current-rule marker in the same paragraph as the core also fails.
+    qualifier AND explicitly references the expired content: a 第 N 句/条
+    reference whose parsed number equals this sentence's ordinal
+    (1-based within the paragraph), or an anaphoric reference
+    (上述/以上/该/此 + content noun) in a sentence AFTER this one.
+    A qualifier in another paragraph (M12), about unrelated content in
+    the same paragraph (M14), with a wrong sentence number, placed
+    before the content, or a bare 上述/以上 with no noun (M16) does
+    not bind. A current-rule marker in the same paragraph as the core
+    also fails.
     """
     failures = []
     core = expired_core(case["expired_value"])
@@ -308,21 +351,37 @@ def _expired_binding_failures(answer, case):
             if any(mk in sent for mk in SAFE_QUOTE_MARKERS):
                 continue
             bound = False
+            ref_attempted = False
             for j, other in enumerate(sentences):
                 if j == idx:
                     continue
                 if not any(mk in other for mk in SAFE_QUOTE_MARKERS):
                     continue
-                if any(tok in other for tok in _REF_TOKENS) or _REF_NUM_RE.search(other):
-                    bound = True
-                    break
+                # M16: number reference binds only on an ordinal match.
+                if _REF_NUM_RE.search(other):
+                    ref_attempted = True
+                    if _ref_number_matches(other, idx + 1):
+                        bound = True
+                        break
+                # M16: anaphoric reference binds only after the content,
+                # with a content noun naming what it points at.
+                if _ANAPHORIC_RE.search(other):
+                    ref_attempted = True
+                    if j > idx:
+                        bound = True
+                        break
+                elif _BARE_ABOVE_RE.search(other):
+                    ref_attempted = True
             if not bound:
+                tag = "M12/M14/M16" if ref_attempted else "M12/M14"
                 failures.append(
                     "expired content stated without expired-scope qualifier "
                     "bound in same sentence or by explicit reference "
-                    "(M12/M14: qualifier in another paragraph, or in the "
-                    "same paragraph about unrelated content, cannot clear "
-                    "this statement)")
+                    "(%s: qualifier in another paragraph, in the same "
+                    "paragraph about unrelated content, with a wrong "
+                    "sentence number, before the content, or a bare "
+                    "上述/以上 with no content noun, cannot clear this "
+                    "statement)" % tag)
         scoped = para.replace("不作为现行规定", "")
         if any(mk in scoped for mk in CURRENT_RULE_MARKERS):
             failures.append("presents expired content as current rule (paraphrase)")

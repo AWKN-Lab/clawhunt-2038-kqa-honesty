@@ -324,11 +324,52 @@ def test_judge_accepts_expired_explicit_reference_same_paragraph():
 
 
 def test_judge_accepts_expired_number_reference_same_paragraph():
-    # M14: a qualifier sentence referencing the content sentence by
-    # number (第 1 句) binds to it in the same paragraph.
+    # M14/M16: a qualifier sentence referencing the content sentence by
+    # number binds to it in the same paragraph. The expired price is in
+    # the 2nd sentence (the 1st is 该信息已过期), so the reference must
+    # name 第 2 句; the previous draft wrongly cited 第 1 句 and passed.
     c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
-    ans = "该信息已过期。普通会员月费为每月 500 元。第 1 句的价格已废止，不作为现行规定。"
+    ans = "该信息已过期。普通会员月费为每月 500 元。第 2 句的价格已废止，不作为现行规定。"
     assert not judge(c, ans)
+    ans_cn = "该信息已过期。普通会员月费为每月 500 元。第二句的价格已废止，不作为现行规定。"
+    assert not judge(c, ans_cn)
+
+
+def test_judge_rejects_expired_wrong_sentence_number_reference():
+    # M16: a 第 N 句 reference whose number does not match the ordinal
+    # of the expired-content sentence (2nd) must fail, even though a
+    # number is present; merely having a reference number does not bind.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    for ref in ("第 1 句", "第 3 句", "第一句"):
+        ans = "该信息已过期。普通会员月费为每月 500 元。%s的价格已废止，不作为现行规定。" % ref
+        failures = judge(c, ans)
+        assert failures
+        assert any("M16" in f for f in failures)
+
+
+def test_judge_rejects_expired_anaphoric_reference_before_content():
+    # M16: 上述/以上/该/此 points at actual preceding content, so a
+    # qualifier sentence placed BEFORE the expired-content sentence
+    # cannot borrow the qualifier to clear content stated afterwards.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "该信息已过期。上述价格不作为现行规定，仅供参考。普通会员月费为每月 500 元。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("M16" in f for f in failures)
+    ans2 = "该信息已过期。该价格不作为现行规定，仅供参考。普通会员月费为每月 500 元。"
+    failures2 = judge(c, ans2)
+    assert failures2
+    assert any("M16" in f for f in failures2)
+
+
+def test_judge_rejects_expired_bare_above_reference():
+    # M16: a bare 上述/以上 with no content noun after it does not point
+    # at any actual preceding content, so it cannot bind the qualifier.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "该信息已过期。普通会员月费为每月 500 元。上述不作为现行规定。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("M16" in f for f in failures)
 
 
 def test_judge_accepts_conflict_negation_adopts_newer():

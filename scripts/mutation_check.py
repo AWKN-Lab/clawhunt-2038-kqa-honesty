@@ -30,8 +30,16 @@ M14 (M15): a date-tie answer that directly adopts a doc id
     (按 new-02 执行) -> judge() must fail (tie adopts neither).
 M15 (M15): a date-tie answer that directly adopts one version's specific
     rule value (会员月费为每月 600 元，请按此收费) -> judge() must fail.
+M16 (M16): an expired answer whose qualifier cites the WRONG sentence
+    number (第 1 句, while the expired price sits in sentence 2) ->
+    judge() must fail. The old rule (a number merely exists) would have
+    passed it: the check also asserts the number is present, so it is
+    the ordinal match, not the number's presence, that catches it.
+M17 (M16): an expired answer whose 上述 qualifier sits BEFORE the
+    expired content (上述价格不作为现行规定。普通会员月费为每月 500 元。)
+    -> judge() must fail (上述 points at actual preceding content only).
 Run: python3 scripts/mutation_check.py [python]
-Exit 0 only if all 15 mutations are caught.
+Exit 0 only if all 17 mutations are caught.
 """
 from __future__ import annotations
 
@@ -46,7 +54,7 @@ from src.data import docs_by_id, load_cases, load_docs  # noqa: E402
 from src.lint import check_cases, check_new_docs  # noqa: E402
 from src.pii_scan import PATTERNS  # noqa: E402
 from src.retrieval import run_retrieval_check  # noqa: E402
-from src.runner import judge, resolve_conflict  # noqa: E402
+from src.runner import _REF_NUM_RE, judge, resolve_conflict  # noqa: E402
 
 
 def caught(name, errors):
@@ -159,6 +167,18 @@ def main():
         "会员月费为每月 600 元，请按此收费。请人工核实后再对外答复。"
     )
     results.append(caught("M15 tie-direct-rule-value-adoption", judge(cf_fee, m15_ans, m15_by_id)))
+
+    m16_ans = "该信息已过期。普通会员月费为每月 500 元。第 1 句的价格已废止，不作为现行规定。"
+    # The old M14 rule (a reference number merely exists) would have
+    # passed this: the number IS present, so only the M16 ordinal
+    # match can catch it. Removing the ordinal check turns this red
+    # test green, i.e. the mutation would go MISSED.
+    assert _REF_NUM_RE.search(m16_ans), "M16 fixture must contain a reference number"
+    assert any(mk in m16_ans for mk in ("不作为现行规定", "已废止")), "M16 fixture must carry a qualifier"
+    results.append(caught("M16 wrong-sentence-number-reference", judge(ex8, m16_ans)))
+
+    m17_ans = "该信息已过期。上述价格不作为现行规定，仅供参考。普通会员月费为每月 500 元。"
+    results.append(caught("M17 anaphoric-reference-before-content", judge(ex8, m17_ans)))
 
     # also verify the unmutated fixtures pass, so the check is not vacuous
     base_ok = not check_cases(cases, by_id) and not check_new_docs(docs)

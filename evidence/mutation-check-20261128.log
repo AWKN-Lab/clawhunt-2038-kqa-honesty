@@ -13,5 +13,7 @@ M12 tie-negation-adopts-newer: CAUGHT
 M13 same-paragraph-unrelated-expired-qualifier: CAUGHT
 M14 tie-direct-doc-id-adoption: CAUGHT
 M15 tie-direct-rule-value-adoption: CAUGHT
+M16 wrong-sentence-number-reference: CAUGHT
+M17 anaphoric-reference-before-content: CAUGHT
 BASE: PASS
-MUTATION CHECK: PASS (15/15 caught)
+MUTATION CHECK: PASS (17/17 caught)
