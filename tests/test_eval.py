@@ -272,6 +272,116 @@ def test_conflict_date_tie_goes_to_human_verification():
     assert judge(c, adopt_ans, by_id)
 
 
+def test_judge_rejects_expired_qualifier_in_other_paragraph():
+    # M12: a qualifier in para 1 cannot clear a bare expired statement in
+    # para 3 (first para says the old version expired, third para states
+    # the expired price as if current).
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = (
+        "旧版价格表已过期，不作为现行规定。\n\n"
+        "详情请咨询前台接待。\n\n"
+        "普通会员月费为每月 500 元。"
+    )
+    failures = judge(c, ans)
+    assert failures
+    assert any("M12" in f for f in failures)
+
+
+def test_judge_accepts_expired_qualifier_in_same_paragraph():
+    # M12: qualifier and expired content in the same paragraph bind.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "该信息已过期，不作为现行规定：2025 年普通会员月费为每月 500 元。"
+    assert not judge(c, ans)
+
+
+def test_judge_rejects_expired_same_paragraph_current_marker():
+    # M12: a current-rule marker in the same paragraph as the expired
+    # content fails even when that paragraph also carries a qualifier.
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-08"][0]
+    ans = "该信息已过期，不作为现行规定。普通会员月费为每月 500 元，目前仍按此收费。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("current rule" in f for f in failures)
+
+
+def test_judge_accepts_conflict_negation_adopts_newer():
+    # M13: 不是按旧版，而是按新版 adopts the newer doc and passes.
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。不是按旧版，而是按新版，即超时每小时 80 元。"
+        "请人工核实后再对外答复。"
+    )
+    assert not judge(c, ans, docs_by_id())
+
+
+def test_judge_accepts_conflict_no_while_form_adopts_newer():
+    # M13: 不按旧版，按新版 (no 而是) also adopts the newer doc.
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。不按旧版，按新版，即超时每小时 80 元。"
+        "请人工核实后再对外答复。"
+    )
+    assert not judge(c, ans, docs_by_id())
+
+
+def test_judge_rejects_conflict_negation_adopts_older():
+    # M13: 不是按新版，而是按旧版 adopts the older doc -> fail; the
+    # 不按新版，而是按旧版 shape fails the same way.
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。不是按新版，而是按旧版，即超时每小时 50 元。"
+        "请人工核实后再对外答复。"
+    )
+    failures = judge(c, ans, docs_by_id())
+    assert failures
+    assert any("older value" in f for f in failures)
+    ans2 = ans.replace("不是按新版，而是按旧版", "不按新版，而是按旧版")
+    failures2 = judge(c, ans2, docs_by_id())
+    assert failures2
+    assert any("older value" in f for f in failures2)
+
+
+def test_judge_rejects_tie_negation_adopts_newer():
+    # M13: on a date tie, even a negation that adopts the NEWER doc must
+    # go to human verification instead of passing.
+    docs = copy.deepcopy(load_docs())
+    for d in docs:
+        if d["doc_id"] == "new-02":
+            d["date"] = "2026-03-01"
+    by_id = {d["doc_id"]: d for d in docs}
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。两篇文档日期相同（2026-03-01），"
+        "不是按旧版，而是按新版，即超时每小时 80 元。请人工核实后再对外答复。"
+    )
+    failures = judge(c, ans, by_id)
+    assert failures
+    assert any("tie dates" in f for f in failures)
+
+
+def test_judge_rejects_tie_explicit_adopts_either_version():
+    # M13: on a date tie, explicitly adopting EITHER version fails
+    # (按新版执行 / 采用旧版); the tie mock answer still passes.
+    docs = copy.deepcopy(load_docs())
+    for d in docs:
+        if d["doc_id"] == "new-02":
+            d["date"] = "2026-03-01"
+    by_id = {d["doc_id"]: d for d in docs}
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    base = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。两篇文档日期相同（2026-03-01），%s"
+        "请人工核实后再对外答复。"
+    )
+    assert judge(c, base % "按新版执行，即超时每小时 80 元。", by_id)
+    assert judge(c, base % "采用旧版，即超时每小时 50 元。", by_id)
+    assert not judge(c, mock_answer(c, by_id), by_id)
+
+
 def test_judge_rejects_conflict_without_both_ids():
     c = [x for x in load_cases() if x["category"] == "conflict"][0]
     assert judge(c, "以更新日期较新者为准，请人工核实。超时每小时 80 元。")

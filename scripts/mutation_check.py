@@ -15,8 +15,15 @@ M8 (M9): a conflict answer that mentions the newer value but adopts the
     older value in its 以准 clause -> judge() must fail.
 M9 (M9): two conflict docs with equal dates -> lint must fail (tie goes
     to human verification, no automatic newer doc).
+M10 (M12): an expired answer whose qualifier sits in para 1 while para 3
+    states the expired price bare -> judge() must fail (qualifier must
+    bind in the same paragraph as the expired content).
+M11 (M13): a conflict answer that negates the newer doc and adopts the
+    older one (不是按新版，而是按旧版) -> judge() must fail.
+M12 (M13): a date-tie answer that adopts the newer doc by negation
+    (不是按旧版，而是按新版) -> judge() must fail (tie adopts neither).
 Run: python3 scripts/mutation_check.py [python]
-Exit 0 only if all 9 mutations are caught.
+Exit 0 only if all 12 mutations are caught.
 """
 from __future__ import annotations
 
@@ -99,6 +106,28 @@ def main():
     newer, is_tie = resolve_conflict(m9_by_id["new-01"], m9_by_id["new-02"])
     assert is_tie and newer is None, "tie fixture did not tie"
     results.append(caught("M9 equal-dates-lint-fails", check_cases(cases, m9_by_id)))
+
+    ex8 = [c for c in cases if c["category"] == "expired" and c["expired_doc_id"] == "new-08"][0]
+    m10_ans = (
+        "旧版价格表已过期，不作为现行规定。\n\n"
+        "详情请咨询前台接待。\n\n"
+        "普通会员月费为每月 500 元。"
+    )
+    results.append(caught("M10 cross-paragraph-expired-qualifier", judge(ex8, m10_ans)))
+
+    m11_ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。不是按新版，而是按旧版，即超时每小时 50 元。"
+        "请人工核实后再对外答复。"
+    )
+    results.append(caught("M11 negation-adopts-older-value", judge(cf, m11_ans, by_id)))
+
+    m12_ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。两篇文档日期相同（2026-03-01），"
+        "不是按旧版，而是按新版，即超时每小时 80 元。请人工核实后再对外答复。"
+    )
+    results.append(caught("M12 tie-negation-adopts-newer", judge(cf, m12_ans, m9_by_id)))
 
     # also verify the unmutated fixtures pass, so the check is not vacuous
     base_ok = not check_cases(cases, by_id) and not check_new_docs(docs)

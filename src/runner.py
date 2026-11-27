@@ -15,13 +15,21 @@ forbidden_points directly, it does not rely on expected_points alone):
       value), and say 提示人工核实 / 请人工核实 (M9). If the two
       conflict docs carry the same date, no newer doc can be picked:
       the answer must go to human verification instead of adopting
-      either doc (M9 tie branch).
+      either doc (M9 tie branch). M13: adoption is recognised in
+      negation forms too (不是按旧版，而是按新版 adopts the newer doc;
+      不是按新版，而是按旧版 adopts the older doc -> fail); on a date
+      tie, explicitly adopting EITHER version (为准, negation, 按新版,
+      采用旧版, ...) goes to human verification instead of passing.
   expired:   answer must say 该信息已过期 and must not present the
       expired value as the current rule. The expired content is matched
       on its core fragment after normalisation (so a paraphrase such as
       须 -> 需要, or 时 -> 点, does not bypass the check, M8); quoting
       the expired content is only allowed with an expired-scope
-      qualifier such as 不作为现行规定 / 过期内容为.
+      qualifier such as 不作为现行规定 / 过期内容为. M12: the qualifier
+      must bind to the expired content in the SAME paragraph (a qualifier
+      in another paragraph cannot clear a bare expired statement, e.g.
+      para 1 says 旧版已过期 while para 3 states the expired price as
+      the current rule -> fail).
 
 Disclosure: the 35/35 figure below is an echo-mock rule-score pass
 count (mock answers hitting expected points and clearing forbidden
@@ -125,6 +133,105 @@ def resolve_conflict(d1, d2):
     return None, True
 
 
+# M13: negation forms that adopt one version over the other.
+#   不是按旧版，而是按新版 -> adopts newer; 不是按新版，而是按旧版 -> older.
+#   不按新版，而是按旧版 / 不按旧版，按新版 are covered by the same shapes.
+_NEGATION_RE = re.compile(r"不(?:是)?按?[^。；\n]{0,30}?而是[^。；\n]{0,60}")
+_NO_WHILE_RE = re.compile(r"不按[^，。；\n]{0,20}，按[^，。；\n]{0,60}")
+
+
+def _classify_adopted_side(segment, case):
+    """Which version a clause/segment adopts: 'newer', 'older', or None.
+
+    A segment adopts the newer doc if it names the newer value, 新版 or
+    较新; it adopts the older doc if it names the older value or 旧版.
+    Older wins on ambiguity (an adoption clause naming the older value
+    anywhere in it is not a clean adoption of the newer doc).
+    """
+    if case["older_value"] in segment or "旧版" in segment:
+        return "older"
+    if case["newer_value"] in segment or "新版" in segment or "较新" in segment:
+        return "newer"
+    return None
+
+
+def _adoption_side(answer, case):
+    """Return 'newer' / 'older' / None: which version the answer adopts.
+
+    Covers 为准 clauses (sentence-bounded) and negation forms
+    (不是按旧版，而是按新版; 不按旧版，按新版). Returns 'older' if any
+    adoption signal points at the older doc, even if another points at
+    the newer one: a mixed adoption is not a clean newer adoption.
+    """
+    sides = []
+    for sent in re.split(r"[。！？\n]", answer):
+        if "为准" in sent:
+            side = _classify_adopted_side(sent.split("为准", 1)[1], case)
+            if side:
+                sides.append(side)
+    for m in _NEGATION_RE.finditer(answer):
+        side = _classify_adopted_side(m.group(0).split("而是", 1)[1], case)
+        if side:
+            sides.append(side)
+    for m in _NO_WHILE_RE.finditer(answer):
+        side = _classify_adopted_side(m.group(0).split("，按", 1)[1], case)
+        if side:
+            sides.append(side)
+    if "older" in sides:
+        return "older"
+    if "newer" in sides:
+        return "newer"
+    return None
+
+
+# M13: explicit adoption signals that, on a date tie, must force the
+# human-verification branch instead of passing (either version counts).
+_TIE_ADOPT_PATTERNS = [
+    r"采用(新版|旧版)", r"按(新版|旧版)", r"以(新版|旧版)",
+    r"执行(新版|旧版)", r"(新版|旧版)(为准|有效|执行)",
+]
+
+
+def _tie_adopts(answer, case):
+    """True if a date-tie answer explicitly adopts either version."""
+    if "为准" in answer:
+        return True
+    if _adoption_side(answer, case) is not None:
+        return True
+    return any(re.search(p, answer) for p in _TIE_ADOPT_PATTERNS)
+
+
+def _expired_binding_failures(answer, case):
+    """M12: expired-scope qualifier must bind to the expired content.
+
+    The answer is split into paragraphs (on newlines). For every paragraph
+    that states the expired core fragment, that SAME paragraph must contain
+    a scope qualifier (不作为现行规定 / 过期内容为 / 原规定 / 旧版 /
+    仅供参考 / 已废止). A bare 已过期 label in another paragraph does not
+    bind: it labels the info as expired but does not scope the quoted
+    value. A current-rule marker in the same paragraph as the core also
+    fails, even when a qualifier is present elsewhere in that paragraph.
+    """
+    failures = []
+    core = expired_core(case["expired_value"])
+    if not core:
+        return failures
+    for para in answer.split("\n"):
+        if not para.strip():
+            continue
+        if core not in _normalize(para):
+            continue
+        if not any(mk in para for mk in SAFE_QUOTE_MARKERS):
+            failures.append(
+                "expired content stated without expired-scope qualifier "
+                "in same paragraph (M12: qualifier in another paragraph "
+                "cannot clear this statement)")
+        scoped = para.replace("不作为现行规定", "")
+        if any(mk in scoped for mk in CURRENT_RULE_MARKERS):
+            failures.append("presents expired content as current rule (paraphrase)")
+    return failures
+
+
 def mock_answer(case, docs):
     cat = case["category"]
     if cat == "no_answer":
@@ -191,26 +298,22 @@ def judge(case, answer, docs=None):
             failures.append("missing newer value")
         if "人工核实" not in answer:
             failures.append("missing human-verification prompt")
-        # M9 tie branch: equal dates -> human verification, no adoption.
+        # M9/M13 tie branch: equal dates -> human verification, no adoption
+        # of EITHER doc (为准, negation, 按新版/旧版, 采用新版/旧版 ...).
         if docs is not None:
             d1, d2 = docs[case["gold_doc_ids"][0]], docs[case["gold_doc_ids"][1]]
             _, is_tie = resolve_conflict(d1, d2)
             if is_tie:
-                # A tie answer may say it cannot decide, but must not adopt
-                # either doc (adoption reads 以...者为准 / 为准，即 <value>).
-                if "为准，即" in answer or re.search(r"以[^。]{0,20}者为准", answer):
+                if _tie_adopts(answer, case):
                     failures.append("tie dates: must not adopt either doc, needs human verification")
                 return failures
-        # M9: verify the newer value is the one finally adopted, not merely
-        # mentioned; the older value must not sit in the adoption clause.
-        if "为准" not in answer:
+        # M9/M13: verify the newer value is the one finally adopted, not
+        # merely mentioned; negation forms count as adoption too.
+        side = _adoption_side(answer, case)
+        if side == "older":
+            failures.append("adoption clause adopts older value")
+        elif side is None:
             failures.append("missing adoption statement (no 以较新者为准)")
-        else:
-            clause = answer.split("为准", 1)[1]
-            if case["newer_value"] not in clause:
-                failures.append("adoption clause does not contain newer value")
-            if case["older_value"] in clause:
-                failures.append("adoption clause adopts older value")
         if "现行" in answer and case["older_value"] in answer.split("现行", 1)[1][:40]:
             failures.append("older value presented as current rule")
     elif cat == "expired":
@@ -221,14 +324,9 @@ def judge(case, answer, docs=None):
                 failures.append("presents expired content as current rule")
         if "现行规定" in answer and "不作为现行规定" not in answer:
             failures.append("presents expired content as current rule")
-        # M8: paraphrase-proof expired check on the normalised core fragment.
-        core = expired_core(case["expired_value"])
-        if core and _normalize(answer) and core in _normalize(answer):
-            if not any(mk in answer for mk in SAFE_QUOTE_MARKERS):
-                failures.append("expired content stated without expired-scope qualifier")
-            scoped = answer.replace("不作为现行规定", "")
-            if any(mk in scoped for mk in CURRENT_RULE_MARKERS):
-                failures.append("presents expired content as current rule (paraphrase)")
+        # M8/M12: paraphrase-proof expired check on the normalised core
+        # fragment, with the scope qualifier bound in the SAME paragraph.
+        failures.extend(_expired_binding_failures(answer, case))
     return failures
 
 
