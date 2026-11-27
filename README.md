@@ -28,10 +28,10 @@ ClawHunt #2038 样品仓（任务编码 S5-EVAL-024）：会员空间平台 · �
 - suite.yaml：评测集元数据（35 条，15/10/10，echo mock）
 - src/lint.py：eval-lint（条数、分布、冲突对、过期标记）
 - src/pii_scan.py：eval-pii-scan（手机号、邮箱、身份证号、银行卡号模式扫描）
-- src/retrieval.py：无答案用例检索检查（gold_doc_ids 为空且关键词无命中）
-- src/runner.py：echo mock 的 eval-run，生成 reports/report.json 与 reports/report.md
-- scripts/mutation_check.py：变异自证（5 个变异均须被对应检查抓住）
-- tests/test_eval.py：29 个测试
+- src/retrieval.py：无答案用例检索检查（gold_doc_ids 为空且关键词字面无命中；只做字面关键词匹配，不能证明语义检索无答案，同时输出同义词与分词命中提示，语义层面的无答案判定留待真实检索接入后补）
+- src/runner.py：echo mock 的 eval-run，生成 reports/report.json 与 reports/report.md；judge() 直接执行 forbidden_points（无答案编造时间/价格/政策即判失败，过期内容改写后仍含过期要点即拦），冲突评分验证最终采用新版（“为准”子句须为新版值，旧版值不得被当作现行规定），两篇冲突文档日期相同时走人工核实分支、不自动选较新者
+- scripts/mutation_check.py：变异自证（9 个变异均须被对应检查抓住，含编造政策、过期改写、冲突采纳旧版、日期相同四项新增反例）
+- tests/test_eval.py：42 个测试
 
 ## 运行与测试
 
@@ -44,13 +44,20 @@ bash setup.sh
 也可直接跑：
 
 ```bash
-python3 -m pytest -q tests/                 # 29 个测试
+python3 -m pytest -q tests/                 # 42 个测试
 python3 -m src.lint                         # eval-lint
 python3 -m src.pii_scan                     # eval-pii-scan
-python3 -m src.retrieval                    # 无答案检索检查
+python3 -m src.retrieval                    # 无答案检索检查（字面匹配，附局限声明与同义词/分词提示）
 python3 -m src.runner --out reports         # echo mock eval-run，35/35 通过
-python3 scripts/mutation_check.py           # 变异自证（5 个变异均须被检查抓住）
+python3 scripts/mutation_check.py           # 变异自证（9 个变异均须被检查抓住）
 ```
+
+## 评分边界（2026-11-28 返工，GPT 终审 M7–M9）
+
+- 无答案检索检查只做字面关键词匹配，不能证明语义检索无答案；脚本输出同义词与分词命中提示，语义层面的无答案判定留待真实检索接入后补。
+- judge() 直接执行 forbidden_points：无答案回答即使先说“没有相关信息”，只要附带编造的时间/价格/政策即判失败；过期回答改写措辞后仍含过期内容要点即拦。
+- 冲突评分验证最终采用新版：只出现新版值不够，“为准”子句必须为新版值、旧版值不得被当作现行规定；两篇冲突文档日期相同时不自动选第二篇，走人工核实分支。
+- 35/35 是 echo mock 的规则评分通过数（mock 回答命中期望点并通过禁点检查的条数），不是真实模型准确率；规则评分只验证 mock 回答，不能证明真实模型如实回答。
 
 ## 红线
 

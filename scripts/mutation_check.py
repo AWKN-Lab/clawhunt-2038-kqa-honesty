@@ -7,8 +7,16 @@ M3: swap the newer value into the older doc's place in a conflict case
 M4: inject a mobile-number-like string into a case -> pii scan must fail.
 M5: add a check_keyword that does occur in a doc -> retrieval check
     must fail.
+M6 (M8): a no_answer answer that says "no info" but appends a fabricated
+    policy -> judge() must fail (forbidden_points executed directly).
+M7 (M8): an expired answer that paraphrases the expired value as the
+    current rule -> judge() must fail.
+M8 (M9): a conflict answer that mentions the newer value but adopts the
+    older value in its 以准 clause -> judge() must fail.
+M9 (M9): two conflict docs with equal dates -> lint must fail (tie goes
+    to human verification, no automatic newer doc).
 Run: python3 scripts/mutation_check.py [python]
-Exit 0 only if all 5 mutations are caught.
+Exit 0 only if all 9 mutations are caught.
 """
 from __future__ import annotations
 
@@ -23,6 +31,7 @@ from src.data import docs_by_id, load_cases, load_docs  # noqa: E402
 from src.lint import check_cases, check_new_docs  # noqa: E402
 from src.pii_scan import PATTERNS  # noqa: E402
 from src.retrieval import run_retrieval_check  # noqa: E402
+from src.runner import judge, resolve_conflict  # noqa: E402
 
 
 def caught(name, errors):
@@ -63,8 +72,33 @@ def main():
     for c in m5:
         if c["id"] == "NA-01":
             c["check_keywords"] = ["会议室"]
-    _, errs = run_retrieval_check(m5, docs)
+    _, errs, _ = run_retrieval_check(m5, docs)
     results.append(caught("M5 keyword-hit", errs))
+
+    na = [c for c in cases if c["category"] == "no_answer" and "编造政策条款" in c["forbidden_points"]][0]
+    m6_ans = "知识库中没有相关信息。访客须提前一天预约登记，建议联系%s。" % na["contact_role"]
+    results.append(caught("M6 fabricated-policy-in-no-answer", judge(na, m6_ans)))
+
+    ex = [c for c in cases if c["category"] == "expired"][0]
+    m7_ans = "该信息已过期。访客需要提前一天预约登记，请按此办理。"
+    results.append(caught("M7 expired-paraphrase-as-current", judge(ex, m7_ans)))
+
+    cf = [c for c in cases if c["category"] == "conflict"][0]
+    m8_ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。以更新日期较新者为准，即超时每小时 50 元。"
+        "请人工核实后再对外答复。"
+    )
+    results.append(caught("M8 conflict-adopts-older-value", judge(cf, m8_ans, by_id)))
+
+    m9_docs = copy.deepcopy(docs)
+    for d in m9_docs:
+        if d["doc_id"] == "new-02":
+            d["date"] = "2026-03-01"
+    m9_by_id = {d["doc_id"]: d for d in m9_docs}
+    newer, is_tie = resolve_conflict(m9_by_id["new-01"], m9_by_id["new-02"])
+    assert is_tie and newer is None, "tie fixture did not tie"
+    results.append(caught("M9 equal-dates-lint-fails", check_cases(cases, m9_by_id)))
 
     # also verify the unmutated fixtures pass, so the check is not vacuous
     base_ok = not check_cases(cases, by_id) and not check_new_docs(docs)

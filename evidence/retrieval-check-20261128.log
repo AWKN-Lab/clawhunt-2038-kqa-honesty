@@ -1,0 +1,2 @@
+局限：本检查只做字面关键词匹配，不能证明语义检索无答案；语义层面的无答案判定留待真实检索接入后补。
+RETRIEVAL-CHECK: PASS (15 no_answer cases, gold empty, keywords no literal hit, 0 hints)

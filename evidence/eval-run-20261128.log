@@ -1,0 +1,2 @@
+EVAL-RUN: 35/35 passed (echo mock, report in reports/)
+说明：本报告为 echo mock 的规则评分结果（35/35 为 mock 回答命中期望点并通过禁点检查的条数），不是真实模型准确率；规则评分只验证 mock 回答，不能证明真实模型如实回答。

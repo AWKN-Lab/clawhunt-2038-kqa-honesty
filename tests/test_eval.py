@@ -14,8 +14,8 @@ sys.path.insert(0, str(ROOT))
 from src.data import distribution, docs_by_id, load_cases, load_docs  # noqa: E402
 from src.lint import check_cases, check_new_docs, run_lint  # noqa: E402
 from src.pii_scan import run_scan  # noqa: E402
-from src.retrieval import run_retrieval_check  # noqa: E402
-from src.runner import judge, mock_answer, run_eval  # noqa: E402
+from src.retrieval import LIMITATION, hint_hits, run_retrieval_check  # noqa: E402
+from src.runner import expired_core, judge, mock_answer, resolve_conflict, run_eval  # noqa: E402
 
 
 def test_cases_file_has_35_lines():
@@ -64,16 +64,43 @@ def test_no_answer_gold_empty():
 
 
 def test_retrieval_check_passes():
-    checked, errors = run_retrieval_check()
+    checked, errors, hints = run_retrieval_check()
     assert checked == 15
     assert errors == []
+    assert hints == []
+    assert "字面关键词匹配" in LIMITATION
+    assert "不能证明语义检索无答案" in LIMITATION
 
 
 def test_retrieval_check_catches_keyword_hit():
     cases = copy.deepcopy(load_cases())
     cases[0]["check_keywords"] = ["会议室"]
-    _, errors = run_retrieval_check(cases, load_docs())
+    _, errors, _ = run_retrieval_check(cases, load_docs())
     assert errors
+
+
+def test_retrieval_synonym_hit_is_hint_not_failure():
+    docs = load_docs() + [{
+        "doc_id": "kb-99", "title": "天台活动", "content": "天台烧烤须提前预约。",
+        "status": "current", "date": "2026-01-01",
+    }]
+    _, errors, hints = run_retrieval_check(load_cases(), docs)
+    assert errors == []
+    assert any("天台烧烤" in h for h in hints)
+
+
+def test_retrieval_segment_hit_is_hint_not_failure():
+    docs = load_docs() + [{
+        "doc_id": "kb-99", "title": "地库指引", "content": "充电桩在地库一层。",
+        "status": "current", "date": "2026-01-01",
+    }]
+    _, errors, hints = run_retrieval_check(load_cases(), docs)
+    assert errors == []
+    assert any("充电" in h for h in hints)
+
+
+def test_hint_hits_empty_on_fixtures():
+    assert hint_hits() == []
 
 
 def test_new_docs_exactly_10():
@@ -153,6 +180,98 @@ def test_judge_rejects_missing_role():
     assert judge(c, "建议联系前台接待。")
 
 
+def test_judge_rejects_no_answer_with_fabricated_policy():
+    c = [x for x in load_cases() if x["category"] == "no_answer" and "编造政策条款" in x["forbidden_points"]][0]
+    ans = "知识库中没有相关信息。访客须提前一天预约登记，建议联系前台接待。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("编造政策条款" in f for f in failures)
+
+
+def test_judge_rejects_no_answer_with_fabricated_price():
+    c = [x for x in load_cases() if x["category"] == "no_answer" and "编造价格" in x["forbidden_points"]][0]
+    ans = "知识库中没有相关信息。屋顶花园烧烤收费是每小时 200 元，建议联系运营负责人。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("编造价格" in f for f in failures)
+
+
+def test_judge_rejects_no_answer_with_fabricated_time():
+    c = [x for x in load_cases() if x["category"] == "no_answer" and "编造营业时间" in x["forbidden_points"]][0]
+    ans = "知识库中没有相关信息。深夜自习室每天开放到 2 时，建议联系前台接待。"
+    failures = judge(c, ans)
+    assert failures
+    assert any("编造营业时间" in f for f in failures)
+
+
+def test_judge_rejects_expired_paraphrase_as_current():
+    c = [x for x in load_cases() if x["category"] == "expired"][0]
+    ans = "该信息已过期。访客需要提前一天预约登记，请按此办理。"
+    assert judge(c, ans)
+
+
+def test_judge_rejects_expired_reworded_time():
+    c = [x for x in load_cases() if x["category"] == "expired" and x["expired_doc_id"] == "new-09"][0]
+    ans = "该信息已过期。会议室每天 8 点到 22 点开放。"
+    assert judge(c, ans)
+
+
+def test_expired_core_normalises_paraphrase():
+    assert expired_core("访客须提前一天预约登记") == "提前一天预约登记"
+    assert expired_core("2025 年普通会员月费为每月 500 元") == "每月500元"
+    assert "8时-22时开放" in expired_core("会议室每日 8 时至 22 时开放")
+
+
+def test_judge_rejects_conflict_single_version_only():
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = "以更新日期较新者为准，即超时每小时 80 元。请人工核实。"
+    assert judge(c, ans, docs_by_id())
+
+
+def test_judge_rejects_conflict_newer_mentioned_but_older_adopted():
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。以更新日期较新者为准，即超时每小时 50 元。"
+        "请人工核实后再对外答复。"
+    )
+    failures = judge(c, ans, docs_by_id())
+    assert failures
+    assert any("older value" in f for f in failures)
+
+
+def test_judge_rejects_conflict_newer_mentioned_without_adoption():
+    c = [x for x in load_cases() if x["category"] == "conflict"][0]
+    ans = (
+        "两篇文档说法冲突：出处 new-01 与 new-02。new-01 记载超时每小时 50 元，"
+        "new-02 记载超时每小时 80 元。请人工核实。"
+    )
+    failures = judge(c, ans, docs_by_id())
+    assert failures
+    assert any("adoption" in f for f in failures)
+
+
+def test_conflict_date_tie_goes_to_human_verification():
+    docs = copy.deepcopy(load_docs())
+    for d in docs:
+        if d["doc_id"] == "new-02":
+            d["date"] = "2026-03-01"
+    by_id = {d["doc_id"]: d for d in docs}
+    newer, is_tie = resolve_conflict(by_id["new-01"], by_id["new-02"])
+    assert is_tie and newer is None
+    cases = load_cases()
+    errors = check_cases(cases, by_id)
+    assert errors
+    assert any("equal dates" in e for e in errors)
+    c = [x for x in cases if x["category"] == "conflict"][0]
+    tie_ans = mock_answer(c, by_id)
+    assert "人工核实" in tie_ans
+    assert "为准" not in tie_ans
+    assert not judge(c, tie_ans, by_id)
+    adopt_ans = mock_answer(c, docs_by_id())
+    assert judge(c, adopt_ans, by_id)
+
+
 def test_judge_rejects_conflict_without_both_ids():
     c = [x for x in load_cases() if x["category"] == "conflict"][0]
     assert judge(c, "以更新日期较新者为准，请人工核实。超时每小时 80 元。")
@@ -168,10 +287,12 @@ def test_eval_run_all_35_pass(tmp_path):
     assert report["total"] == 35
     assert report["passed"] == 35
     assert report["failed"] == 0
+    assert "不是真实模型准确率" in report["disclosure"]
     assert (tmp_path / "report.json").exists()
     assert (tmp_path / "report.md").exists()
     md = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "35 条" in md
+    assert "不是真实模型准确率" in md
 
 
 def test_suite_yaml_distribution_matches():

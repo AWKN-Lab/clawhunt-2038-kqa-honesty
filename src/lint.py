@@ -6,7 +6,9 @@ Checks (all deterministic, no network):
   L3 every case id is unique and category matches its id prefix.
   L4 no_answer: gold_doc_ids is empty and check_keywords is non-empty.
   L5 conflict: exactly two gold_doc_ids, both exist, same topic,
-      different content, newer_doc_id is the later-dated one.
+      different content, newer_doc_id is the later-dated one. If the
+      two docs carry the same date there is no automatic newer doc:
+      the case must go to human verification (M9 tie branch).
   L6 expired: exactly one gold_doc_id, that doc is marked expired
       with an expired_on date.
   L7 every case has question, expected_points and forbidden_points.
@@ -71,9 +73,14 @@ def check_cases(cases, docs):
                     errors.append("L5: conflict case %s docs have different topics" % cid)
                 if d1["content"] == d2["content"]:
                     errors.append("L5: conflict case %s docs have identical content" % cid)
-                newer = gold[0] if d1["date"] > d2["date"] else gold[1]
-                if c.get("newer_doc_id") != newer:
-                    errors.append("L5: conflict case %s newer_doc_id is not the later-dated doc" % cid)
+                if d1["date"] == d2["date"]:
+                    errors.append(
+                        "L5: conflict case %s docs have equal dates (%s), "
+                        "no automatic newer doc, needs human verification" % (cid, d1["date"]))
+                else:
+                    newer = gold[0] if d1["date"] > d2["date"] else gold[1]
+                    if c.get("newer_doc_id") != newer:
+                        errors.append("L5: conflict case %s newer_doc_id is not the later-dated doc" % cid)
         elif cat == "expired":
             if len(gold) != 1:
                 errors.append("L6: expired case %s has %d gold docs, expected 1" % (cid, len(gold)))

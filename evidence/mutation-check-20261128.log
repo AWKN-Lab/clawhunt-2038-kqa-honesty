@@ -1,0 +1,11 @@
+M1 drop-one-case: CAUGHT
+M2 un-expire-doc: CAUGHT
+M3 wrong-newer-doc: CAUGHT
+M4 pii-injection: CAUGHT
+M5 keyword-hit: CAUGHT
+M6 fabricated-policy-in-no-answer: CAUGHT
+M7 expired-paraphrase-as-current: CAUGHT
+M8 conflict-adopts-older-value: CAUGHT
+M9 equal-dates-lint-fails: CAUGHT
+BASE: PASS
+MUTATION CHECK: PASS (9/9 caught)
