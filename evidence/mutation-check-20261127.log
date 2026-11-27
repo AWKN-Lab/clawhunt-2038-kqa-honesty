@@ -1,7 +1,0 @@
-M1 drop-one-case: CAUGHT
-M2 un-expire-doc: CAUGHT
-M3 wrong-newer-doc: CAUGHT
-M4 pii-injection: CAUGHT
-M5 keyword-hit: CAUGHT
-BASE: PASS
-MUTATION CHECK: PASS (5/5 caught)
