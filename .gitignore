@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.tmp-pip/
+reports/
+evidence/selftest-setup-sh-*.log
